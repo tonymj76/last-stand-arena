@@ -1,0 +1,20 @@
+[gd_scene format=3 uid="uid://b3ukeml5axaoo"]
+
+[ext_resource type="Script" uid="uid://cmgj2mdrgtsh6" path="res://enemy.gd" id="1_7k104"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_0a3u1"]
+radius = 22.8
+
+[node name="Enemy" type="CharacterBody2D" unique_id=525551659 groups=["enemies"]]
+collision_layer = 2
+collision_mask = 11
+motion_mode = 1
+script = ExtResource("1_7k104")
+
+[node name="Visual" type="Polygon2D" parent="." unique_id=1756895106]
+color = Color(0.7274675, 0.5918781, 0.9234059, 1)
+polygon = PackedVector2Array(-20, -12, 0, -22, 20, -12, 20, 12, 0, 22, -20, 12)
+uv = PackedVector2Array(-20, -12, 0, -22, 20, -12, 20, 12, 0, 22, -20, 12)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=584580118]
+shape = SubResource("CircleShape2D_0a3u1")

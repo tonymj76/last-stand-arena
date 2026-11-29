@@ -1,8 +1,20 @@
 [gd_scene format=3 uid="uid://c6hb8xnfb23jk"]
 
 [ext_resource type="PackedScene" uid="uid://dpycgb8if2kpl" path="res://player.tscn" id="1_ig7tw"]
+[ext_resource type="Script" uid="uid://c45f7fnb8ootm" path="res://enemy_spawner.gd" id="2_0xm2m"]
+[ext_resource type="PackedScene" uid="uid://b3ukeml5axaoo" path="res://enemy.tscn" id="3_h2yge"]
 
-[node name="Node2D" type="Node2D" unique_id=98071833]
+[node name="main" type="Node2D" unique_id=98071833]
 
 [node name="Player" parent="." unique_id=1011743847 instance=ExtResource("1_ig7tw")]
 position = Vector2(400, 300)
+
+[node name="EnemySpawner" type="Node2D" parent="." unique_id=567404644]
+script = ExtResource("2_0xm2m")
+
+[node name="SpawnTimer" type="Timer" parent="EnemySpawner" unique_id=366429359]
+wait_time = 1.5
+autostart = true
+
+[node name="Enemy" parent="EnemySpawner" unique_id=525551659 instance=ExtResource("3_h2yge")]
+position = Vector2(29, 624)
