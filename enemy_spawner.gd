@@ -52,23 +52,20 @@ func spawn_enemy() -> void:
 	if enemy_scene == null:
 		push_warning("Enemy scene is not assigned")
 		return
-	if player != null:
-		if player.get("is_dead") == true:
-			push_warning("No need to spawn enemy")
-			return
+	
+	if not is_instance_valid(player):
+		stop_spawning()
+		return
+		
+	if player.get("is_dead") == true:
+		stop_spawning()
+		return
 	
 	if spawned_count >= total_to_spawn:
 		spawn_timer.stop()
 		return
 	
 	if alive_count >= max_enemies:
-		return
-	
-	var active_enemies = get_tree().get_nodes_in_group(
-		"enemies"
-	).size()
-	
-	if active_enemies >= max_enemies:
 		return
 	
 	var enemy = enemy_scene.instantiate() as Node2D
