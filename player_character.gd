@@ -4,13 +4,32 @@ extends CharacterBody2D
 @export var boundary_margin: float = 25.0
 @export var bullet_scene: PackedScene
 @export var fire_interval: float = 0.2
+@export var max_health: int = 100
+@export var damage_immunity: float = 0.5
 
 @onready var aim_pivot: Node2D = $AimPivot
 @onready var muzzle: Marker2D = $AimPivot/Muzzle
 
 var fire_cooldown: float = 0.0
+var health: int
+var damage_cooldown: float = 0.0
+var is_dead:bool = false
+
+signal health_change(current: int, maximum: int)
+signal died
+
+func _ready() -> void:
+	health = max_health
+	health_change.emit(health, max_health)
 
 func _physics_process(delta: float) -> void:
+	if is_dead:
+		return
+	
+	damage_cooldown = maxf(
+		damage_cooldown - delta, 0.0
+	)
+	
 	handle_movement()
 	handle_aiming()
 	move_and_slide()
@@ -59,6 +78,32 @@ func shoot() -> void:
 	bullet.global_position = muzzle.global_position
 	bullet.global_rotation = muzzle.global_rotation
 	
+func take_damage(amount: int) -> void:
+	if is_dead or damage_cooldown > 0.0:
+		return
 	
+	if amount <= 0:
+		return
+	
+	health = maxi(health - amount, 0)
+	
+	damage_cooldown = damage_immunity
+	
+	health_change.emit(health, max_health)
+	
+	print("player health: ", health)
+	
+	if health == 0:
+		die()
+
+func die() -> void:
+	if is_dead:
+		return
+	
+	is_dead = true
+	velocity = Vector2.ZERO
+	died.emit()
+	
+	print("GAME OVER")
 	
 	

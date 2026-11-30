@@ -3,6 +3,16 @@
 [ext_resource type="PackedScene" uid="uid://dpycgb8if2kpl" path="res://player.tscn" id="1_ig7tw"]
 [ext_resource type="Script" uid="uid://c45f7fnb8ootm" path="res://enemy_spawner.gd" id="2_0xm2m"]
 [ext_resource type="PackedScene" uid="uid://b3ukeml5axaoo" path="res://enemy.tscn" id="3_h2yge"]
+[ext_resource type="Script" uid="uid://c8rldliwybots" path="res://hud.gd" id="4_1bvp3"]
+[ext_resource type="Script" uid="uid://dx81byi7fhoks" path="res://game_manager.gd" id="5_lquwl"]
+
+[sub_resource type="LabelSettings" id="LabelSettings_0a3u1"]
+font_color = Color(0.07058824, 1, 1, 1)
+
+[sub_resource type="SystemFont" id="SystemFont_owqeq"]
+
+[sub_resource type="LabelSettings" id="LabelSettings_jus2u"]
+font = SubResource("SystemFont_owqeq")
 
 [node name="main" type="Node2D" unique_id=98071833]
 
@@ -14,7 +24,75 @@ script = ExtResource("2_0xm2m")
 
 [node name="SpawnTimer" type="Timer" parent="EnemySpawner" unique_id=366429359]
 wait_time = 1.5
-autostart = true
 
 [node name="Enemy" parent="EnemySpawner" unique_id=525551659 instance=ExtResource("3_h2yge")]
 position = Vector2(29, 624)
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=128099527]
+process_mode = 3
+script = ExtResource("4_1bvp3")
+
+[node name="HealthBar" type="ProgressBar" parent="HUD" unique_id=367398069]
+offset_left = 20.0
+offset_top = 40.0
+offset_right = 270.0
+offset_bottom = 64.0
+mouse_filter = 2
+step = 1.0
+value = 100.0
+show_percentage = false
+
+[node name="HealthLabel" type="Label" parent="HUD" unique_id=1303143827]
+offset_right = 40.0
+offset_bottom = 23.0
+text = "Health: 100 / 100"
+label_settings = SubResource("LabelSettings_0a3u1")
+
+[node name="GameOverLabel" type="Label" parent="HUD" unique_id=499487896]
+visible = false
+offset_left = 426.0
+offset_top = 250.0
+offset_right = 726.0
+offset_bottom = 310.0
+theme_override_font_sizes/font_size = 36
+text = "GAME OVER"
+label_settings = SubResource("LabelSettings_jus2u")
+horizontal_alignment = 1
+
+[node name="RestartButton" type="Button" parent="HUD" unique_id=1733131903]
+offset_left = 476.0
+offset_top = 330.0
+offset_right = 676.0
+offset_bottom = 380.0
+text = "Restart Game"
+
+[node name="WaveLabel" type="Label" parent="HUD" unique_id=1325532003]
+offset_left = 450.0
+offset_top = 20.0
+offset_right = 526.0
+offset_bottom = 43.0
+text = "Wave: 1/5"
+
+[node name="ScoreLabel" type="Label" parent="HUD" unique_id=990629611]
+offset_left = 900.0
+offset_top = 20.0
+offset_right = 901.0
+offset_bottom = 43.0
+text = "Score: 0"
+
+[node name="KillsLabel" type="Label" parent="HUD" unique_id=189226207]
+offset_left = 900.0
+offset_top = 50.0
+offset_right = 950.0
+offset_bottom = 73.0
+text = "Kills: 0"
+
+[node name="StatusLabel" type="Label" parent="HUD" unique_id=28728621]
+offset_left = 226.0
+offset_top = 85.0
+offset_right = 276.0
+offset_bottom = 108.0
+text = "Empty"
+
+[node name="GameManager" type="Node" parent="." unique_id=1677764993]
+script = ExtResource("5_lquwl")
