@@ -6,6 +6,9 @@ extends CharacterBody2D
 @export var attack_damage: int = 10
 @export var attack_range: float = 55.0
 @export var attack_interval: float = 1.0
+@export var death_effect_scene: PackedScene
+
+@onready var health_bar: ProgressBar = $HealthBar
 
 var player: Node2D
 var health: int
@@ -16,6 +19,8 @@ signal died
 
 func _ready() -> void:
 	health = max_health
+	health_bar.max_value = max_health
+	health_bar.value = health
 	player = get_tree().get_first_node_in_group(
 		"player"
 	) as Node2D
@@ -56,7 +61,7 @@ func chase_player() -> void:
 	var direction = global_position.direction_to(
 		player.global_position
 	)
-	
+	$EnemySprite.rotation = direction.angle()
 	velocity = direction * speed
 
 func take_damage(amount: int) -> void:
@@ -65,6 +70,8 @@ func take_damage(amount: int) -> void:
 	
 	health = maxi(health - amount, 0)
 	
+	flash_damage()
+	health_bar.value = health
 	print("Enemy health: ", health)
 	
 	if health == 0:
@@ -75,6 +82,7 @@ func die() -> void:
 		return
 	
 	is_dead = true
+	spawn_death_effect()
 	died.emit()
 	queue_free()
 
@@ -92,3 +100,24 @@ func handle_attack() -> void:
 	if player.has_method("take_damage"):
 		player.take_damage(attack_damage)
 		attack_cooldown = attack_interval
+
+func flash_damage() -> void:
+	var sprite: Sprite2D = $EnemySprite
+	
+	sprite.modulate = Color(1.0, 0.4, 0.4)
+	
+	var tween = create_tween()
+	
+	tween.tween_property(
+		sprite, "modulate", Color.WHITE, 0.3
+	)
+
+func spawn_death_effect() -> void:
+	if death_effect_scene == null:
+		return
+		
+	var world := get_tree().current_scene as Node2D
+	var effect = death_effect_scene.instantiate()
+	
+	effect.position = world.to_local(global_position)
+	world.add_child(effect)

@@ -1,5 +1,6 @@
 [gd_scene format=3 uid="uid://c6hb8xnfb23jk"]
 
+[ext_resource type="Texture2D" uid="uid://bnc70ulob8xny" path="res://assets/floor/floor_wood_planks_wide_damaged.png" id="1_7mycd"]
 [ext_resource type="PackedScene" uid="uid://dpycgb8if2kpl" path="res://player.tscn" id="1_ig7tw"]
 [ext_resource type="Script" uid="uid://c45f7fnb8ootm" path="res://enemy_spawner.gd" id="2_0xm2m"]
 [ext_resource type="PackedScene" uid="uid://b3ukeml5axaoo" path="res://enemy.tscn" id="3_h2yge"]
@@ -15,6 +16,17 @@ font_color = Color(0.07058824, 1, 1, 1)
 font = SubResource("SystemFont_owqeq")
 
 [node name="main" type="Node2D" unique_id=98071833]
+
+[node name="Arena" type="Node2D" parent="." unique_id=1180451788]
+z_index = -1
+
+[node name="Floor" type="TextureRect" parent="Arena" unique_id=665960987]
+offset_right = 1152.0
+offset_bottom = 648.0
+mouse_filter = 2
+texture = ExtResource("1_7mycd")
+expand_mode = 1
+stretch_mode = 1
 
 [node name="Player" parent="." unique_id=1011743847 instance=ExtResource("1_ig7tw")]
 position = Vector2(400, 300)
@@ -33,17 +45,18 @@ process_mode = 3
 script = ExtResource("4_1bvp3")
 
 [node name="HealthBar" type="ProgressBar" parent="HUD" unique_id=367398069]
-offset_left = 20.0
-offset_top = 40.0
-offset_right = 270.0
-offset_bottom = 64.0
+offset_left = 22.0
+offset_top = 26.0
+offset_right = 272.0
+offset_bottom = 50.0
 mouse_filter = 2
 step = 1.0
 value = 100.0
 show_percentage = false
 
 [node name="HealthLabel" type="Label" parent="HUD" unique_id=1303143827]
-offset_right = 40.0
+offset_left = 23.0
+offset_right = 153.0
 offset_bottom = 23.0
 text = "Health: 100 / 100"
 label_settings = SubResource("LabelSettings_0a3u1")
@@ -88,10 +101,10 @@ offset_bottom = 73.0
 text = "Kills: 0"
 
 [node name="StatusLabel" type="Label" parent="HUD" unique_id=28728621]
-offset_left = 226.0
-offset_top = 85.0
-offset_right = 276.0
-offset_bottom = 108.0
+offset_left = 215.0
+offset_top = 58.0
+offset_right = 265.0
+offset_bottom = 81.0
 text = "Empty"
 
 [node name="GameManager" type="Node" parent="." unique_id=1677764993]

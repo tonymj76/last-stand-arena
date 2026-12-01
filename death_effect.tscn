@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://bw0ksah8x0slv"]
+
+[ext_resource type="Script" uid="uid://cmtni1n0cmy4k" path="res://death_effect.gd" id="1_p1lmi"]
+
+[node name="DeathEffect" type="CPUParticles2D" unique_id=2094389860]
+emitting = false
+amount = 16
+lifetime = 0.4
+one_shot = true
+explosiveness = 1.0
+spread = 180.0
+gravity = Vector2(0, 0)
+initial_velocity_min = 70.0
+initial_velocity_max = 150.0
+scale_amount_min = 3.0
+scale_amount_max = 6.0
+color = Color(0.7374692, 0.6143182, 0.10469972, 1)
+script = ExtResource("1_p1lmi")

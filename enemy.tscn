@@ -1,6 +1,8 @@
 [gd_scene format=3 uid="uid://b3ukeml5axaoo"]
 
 [ext_resource type="Script" uid="uid://cmgj2mdrgtsh6" path="res://enemy.gd" id="1_7k104"]
+[ext_resource type="Texture2D" uid="uid://cca1a8hks08wx" path="res://assets/characters/enemies/zombie_enemy.png" id="2_4gyqm"]
+[ext_resource type="PackedScene" uid="uid://bw0ksah8x0slv" path="res://death_effect.tscn" id="2_qi2p4"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_0a3u1"]
 radius = 22.8
@@ -10,11 +12,28 @@ collision_layer = 2
 collision_mask = 11
 motion_mode = 1
 script = ExtResource("1_7k104")
+death_effect_scene = ExtResource("2_qi2p4")
 
 [node name="Visual" type="Polygon2D" parent="." unique_id=1756895106]
+visible = false
 color = Color(0.7274675, 0.5918781, 0.9234059, 1)
 polygon = PackedVector2Array(-20, -12, 0, -22, 20, -12, 20, 12, 0, 22, -20, 12)
 uv = PackedVector2Array(-20, -12, 0, -22, 20, -12, 20, 12, 0, 22, -20, 12)
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=584580118]
 shape = SubResource("CircleShape2D_0a3u1")
+
+[node name="EnemySprite" type="Sprite2D" parent="." unique_id=833205529]
+position = Vector2(-0.99999994, 0)
+scale = Vector2(0.1, 0.1)
+texture = ExtResource("2_4gyqm")
+
+[node name="HealthBar" type="ProgressBar" parent="." unique_id=1028469267]
+offset_left = -24.0
+offset_top = -30.0
+offset_right = 26.0
+offset_bottom = -24.0
+mouse_filter = 2
+max_value = 30.0
+value = 30.0
+show_percentage = false

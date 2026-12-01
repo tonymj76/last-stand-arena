@@ -9,11 +9,14 @@ extends CharacterBody2D
 
 @onready var aim_pivot: Node2D = $AimPivot
 @onready var muzzle: Marker2D = $AimPivot/Muzzle
+@onready var shoot_sound: AudioStreamPlayer2D = $ShootSound
+@onready var muzzle_flash: Polygon2D = $AimPivot/MuzzleFlash
 
 var fire_cooldown: float = 0.0
 var health: int
 var damage_cooldown: float = 0.0
 var is_dead:bool = false
+var flash_tween: Tween
 
 signal health_change(current: int, maximum: int)
 signal died
@@ -77,6 +80,9 @@ func shoot() -> void:
 	
 	bullet.global_position = muzzle.global_position
 	bullet.global_rotation = muzzle.global_rotation
+	show_muzzle_flash()
+	shoot_sound.pitch_scale = randf_range(0.95, 1.05)
+	shoot_sound.play()
 	
 func take_damage(amount: int) -> void:
 	if is_dead or damage_cooldown > 0.0:
@@ -86,6 +92,8 @@ func take_damage(amount: int) -> void:
 		return
 	
 	health = maxi(health - amount, 0)
+	
+	flash_damage()
 	
 	damage_cooldown = damage_immunity
 	
@@ -106,4 +114,25 @@ func die() -> void:
 	
 	print("GAME OVER")
 	
+func flash_damage() -> void:
+	var sprite: Sprite2D = $AimPivot/Sprite2D
 	
+	sprite.modulate = Color(1.0, 0.3, 0.3)
+	
+	var tween = create_tween()
+	
+	tween.tween_property(
+		sprite,
+		"modulate",
+		Color.WHITE,
+		0.2
+	)
+	
+func show_muzzle_flash() -> void:
+	if flash_tween and flash_tween.is_valid():
+		flash_tween.kill()
+	muzzle_flash.show()
+	
+	flash_tween = create_tween()
+	flash_tween.tween_interval(0.05)
+	flash_tween.tween_callback(muzzle_flash.hide)
