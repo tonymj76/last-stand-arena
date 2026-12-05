@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Last Stand Arena"
-run/main_scene="uid://c6hb8xnfb23jk"
+run/main_scene="res://main_menu.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"
 
