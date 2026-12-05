@@ -196,7 +196,24 @@ theme_override_styles/normal = SubResource("StyleBoxFlat_play")
 theme_override_styles/hover = SubResource("StyleBoxFlat_play_hover")
 theme_override_styles/pressed = SubResource("StyleBoxFlat_play_pressed")
 theme_override_styles/focus = SubResource("StyleBoxFlat_focus")
-text = "PLAY"
+text = "PLAY SOLO"
+
+[node name="MultiplayerButton" type="Button" parent="CenterContainer/VBoxContainer"]
+custom_minimum_size = Vector2(300, 50)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_default_cursor_shape = 2
+theme_override_colors/font_color = Color(0.78, 0.8, 0.85, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
+theme_override_fonts/font = SubResource("FontVariation_caps")
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_quit")
+theme_override_styles/hover = SubResource("StyleBoxFlat_quit_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_quit_pressed")
+theme_override_styles/focus = SubResource("StyleBoxFlat_focus")
+text = "MULTIPLAYER"
 
 [node name="ControlsLabel" type="Label" parent="CenterContainer/VBoxContainer"]
 layout_mode = 2

@@ -1,0 +1,70 @@
+{
+	"_comment": "Synthetic match timelines replayed by tests/support/session_driver.gd. 'peer' is the network connection id; a player who reconnects gets a new peer but keeps the same player_id.",
+	"scenarios": {
+		"clean_two_player_victory": {
+			"description": "Two players stay connected for a whole match. Works today.",
+			"events": [
+				{ "type": "join", "peer": 1, "player_id": "p_test_001", "name": "Tester_Alpha" },
+				{ "type": "join", "peer": 2, "player_id": "p_test_002", "name": "Tester_Bravo" },
+				{ "type": "start", "match_id": "m_test_0001" },
+				{ "type": "wave_start" },
+				{ "type": "kill", "peer": 1 }, { "type": "kill", "peer": 1 }, { "type": "kill", "peer": 1 },
+				{ "type": "kill", "peer": 2 }, { "type": "kill", "peer": 2 },
+				{ "type": "wave_cleared" },
+				{ "type": "wave_start" },
+				{ "type": "kill", "peer": 2 },
+				{ "type": "wave_cleared" },
+				{ "type": "end", "victory": true }
+			],
+			"expected": {
+				"p_test_001": { "score": 1300, "kills": 3 },
+				"p_test_002": { "score": 1300, "kills": 3 }
+			}
+		},
+		"reconnect_mid_match": {
+			"description": "KI-1. Bravo drops in wave 1 after 3 kills and 40 damage, then reconnects (new peer id, same player_id) and gets one more kill.",
+			"events": [
+				{ "type": "join", "peer": 1, "player_id": "p_test_001", "name": "Tester_Alpha" },
+				{ "type": "join", "peer": 2, "player_id": "p_test_002", "name": "Tester_Bravo" },
+				{ "type": "start", "match_id": "m_test_0002" },
+				{ "type": "wave_start" },
+				{ "type": "kill", "peer": 2 }, { "type": "kill", "peer": 2 }, { "type": "kill", "peer": 2 },
+				{ "type": "damage_player", "peer": 2, "amount": 40 },
+				{ "type": "disconnect", "peer": 2 },
+				{ "type": "kill", "peer": 1 },
+				{ "type": "join", "peer": 7, "player_id": "p_test_002", "name": "Tester_Bravo" },
+				{ "type": "kill", "peer": 7 }
+			],
+			"expected": {
+				"p_test_001": { "score": 100, "kills": 1 },
+				"p_test_002": { "score": 400, "kills": 4, "health": 60 }
+			}
+		},
+		"late_join_in_wave_two": {
+			"description": "KI-2. Charlie joins while wave 2 is running with three enemies alive (one of them damaged).",
+			"events": [
+				{ "type": "join", "peer": 1, "player_id": "p_test_001", "name": "Tester_Alpha" },
+				{ "type": "join", "peer": 2, "player_id": "p_test_002", "name": "Tester_Bravo" },
+				{ "type": "start", "match_id": "m_test_0003" },
+				{ "type": "wave_start" },
+				{ "type": "kill", "peer": 1 }, { "type": "kill", "peer": 2 },
+				{ "type": "wave_cleared" },
+				{ "type": "wave_start" },
+				{ "type": "damage_player", "peer": 2, "amount": 30 },
+				{ "type": "spawn_enemy", "enemy_id": 101, "health": 35 },
+				{ "type": "spawn_enemy", "enemy_id": 102, "health": 35 },
+				{ "type": "spawn_enemy", "enemy_id": 103, "health": 35 },
+				{ "type": "damage_enemy", "enemy_id": 102, "amount": 20 },
+				{ "type": "join", "peer": 9, "player_id": "p_test_003", "name": "Tester_Charlie" }
+			],
+			"expected_snapshot": {
+				"wave": 2,
+				"enemy_count": 3,
+				"enemy_102_health": 15,
+				"bravo_health": 70,
+				"alpha_score": 600,
+				"bravo_score": 600
+			}
+		}
+	}
+}

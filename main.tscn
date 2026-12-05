@@ -1,9 +1,7 @@
 [gd_scene format=3 uid="uid://c6hb8xnfb23jk"]
 
 [ext_resource type="Texture2D" uid="uid://bnc70ulob8xny" path="res://assets/floor/floor_wood_planks_wide_damaged.png" id="1_7mycd"]
-[ext_resource type="PackedScene" uid="uid://dpycgb8if2kpl" path="res://player.tscn" id="1_ig7tw"]
 [ext_resource type="Script" uid="uid://c45f7fnb8ootm" path="res://enemy_spawner.gd" id="2_0xm2m"]
-[ext_resource type="PackedScene" uid="uid://b3ukeml5axaoo" path="res://enemy.tscn" id="3_h2yge"]
 [ext_resource type="Script" uid="uid://c8rldliwybots" path="res://hud.gd" id="4_1bvp3"]
 [ext_resource type="Script" uid="uid://dx81byi7fhoks" path="res://game_manager.gd" id="5_lquwl"]
 
@@ -28,8 +26,9 @@ texture = ExtResource("1_7mycd")
 expand_mode = 1
 stretch_mode = 1
 
-[node name="Player" parent="." unique_id=1011743847 instance=ExtResource("1_ig7tw")]
-position = Vector2(400, 300)
+[node name="Players" type="Node2D" parent="."]
+
+[node name="Bullets" type="Node2D" parent="."]
 
 [node name="EnemySpawner" type="Node2D" parent="." unique_id=567404644]
 script = ExtResource("2_0xm2m")
@@ -37,11 +36,10 @@ script = ExtResource("2_0xm2m")
 [node name="SpawnTimer" type="Timer" parent="EnemySpawner" unique_id=366429359]
 wait_time = 1.5
 
-[node name="Enemy" parent="EnemySpawner" unique_id=525551659 instance=ExtResource("3_h2yge")]
-position = Vector2(29, 624)
+[node name="GameManager" type="Node" parent="." unique_id=1677764993]
+script = ExtResource("5_lquwl")
 
 [node name="HUD" type="CanvasLayer" parent="." unique_id=128099527]
-process_mode = 3
 script = ExtResource("4_1bvp3")
 
 [node name="HealthBar" type="ProgressBar" parent="HUD" unique_id=367398069]
@@ -105,7 +103,4 @@ offset_left = 215.0
 offset_top = 58.0
 offset_right = 265.0
 offset_bottom = 81.0
-text = "Empty"
-
-[node name="GameManager" type="Node" parent="." unique_id=1677764993]
-script = ExtResource("5_lquwl")
+text = ""

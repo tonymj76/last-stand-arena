@@ -4,6 +4,9 @@ extends Area2D
 @export var lifetime: float = 2.0
 @export var damage: int = 10
 
+var shooter_peer: int = 0
+## True only on the server; other peers show the bullet but do not apply damage.
+var deals_damage: bool = true
 var has_hit: bool = false
 
 func _ready() -> void:
@@ -27,6 +30,6 @@ func _on_body_entered(body: Node2D) -> void:
 	if body.is_in_group("enemies"):
 		has_hit = true
 		
-		if body.has_method("take_damage"):
-			body.take_damage(damage)
+		if deals_damage and body.has_method("take_damage"):
+			body.take_damage(damage, shooter_peer)
 		queue_free()

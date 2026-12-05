@@ -1,0 +1,10 @@
+{
+	"_comment": "Synthetic test players. Names and ids are invented and belong to no real person.",
+	"players": [
+		{ "player_id": "p_test_001", "name": "Tester_Alpha" },
+		{ "player_id": "p_test_002", "name": "Tester_Bravo" },
+		{ "player_id": "p_test_003", "name": "Tester_Charlie" },
+		{ "player_id": "p_test_004", "name": "Tester_Delta" },
+		{ "player_id": "p_test_005", "name": "Tester_Echo" }
+	]
+}

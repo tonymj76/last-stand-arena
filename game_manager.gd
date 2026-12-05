@@ -1,104 +1,229 @@
 extends Node
 
-
-enum GameState {
-	STARTING,
-	PLAYING,
-	INTERMISSION,
-	GAME_OVER,
-	VICTORY
-}
+## Runs one match inside the game scene.
+## Every peer runs this script; the parts marked "server" only act on the host.
 
 signal score_changed(value: int)
 signal kills_changed(value: int)
 signal wave_changed(current: int, maximum: int)
 signal status_changed(message: String)
-signal victory
+signal scoreboard_changed(scores: Dictionary)
+signal match_finished(victory: bool)
+signal reward_received(amount: int, balance: int)
+signal local_player_spawned(player: Node)
+
+const PLAYER_SCENE := preload("res://player.tscn")
+const BULLET_SCENE := preload("res://Bullet.tscn")
+const READY_TIMEOUT := 5.0
 
 @onready var spawner = $"../EnemySpawner"
-@onready var player = $"../Player"
+@onready var players_root: Node2D = $"../Players"
+@onready var bullets_root: Node2D = $"../Bullets"
 
-var state = GameState.STARTING
-var current_wave: int
-var score: int
-var kills: int
+var players: Dictionary = {}   # peer_id -> player node
+var local_player: Node = null
+var finished: bool = false
 
-const WAVE_COUNTS = [5, 8, 12, 16, 20]
+# This client's own running totals, reported to the server as they change.
+var score: int = 0
+var kills: int = 0
+
+var _server_started: bool = false
+
 
 func _ready() -> void:
-	spawner.enemy_killed.connect(_on_enemy_killed)
-	spawner.wave_cleared.connect(_on_wave_cleared)
-	player.died.connect(_on_player_died)
-	
-	call_deferred("start_next_wave")
-	
-func start_next_wave() -> void:
-	if state != GameState.STARTING and state != GameState.INTERMISSION:
+	Net.player_joined.connect(_on_player_joined)
+	Net.player_left.connect(_on_player_left)
+	Net.wave_started.connect(_on_wave_started)
+	Net.wave_cleared.connect(_on_wave_cleared)
+	Net.status_changed.connect(func(message): status_changed.emit(message))
+	Net.enemy_died.connect(_on_enemy_died)
+	Net.player_state.connect(_on_player_state)
+	Net.player_fired.connect(_on_player_fired)
+	Net.player_health_changed.connect(_on_player_health_changed)
+	Net.scores_changed.connect(func(scores): scoreboard_changed.emit(scores))
+	Net.match_ended.connect(_on_match_ended)
+	Net.reward_granted.connect(func(amount, balance): reward_received.emit(amount, balance))
+
+	var peer_ids := Net.roster.keys()
+	peer_ids.sort()
+	for peer_id in peer_ids:
+		_spawn_player(peer_id)
+
+	if Net.is_server():
+		spawner.wave_cleared.connect(_server_on_wave_cleared)
+		Net.all_peers_ready.connect(_server_begin)
+		get_tree().create_timer(READY_TIMEOUT).timeout.connect(_server_begin)
+
+	Net.notify_scene_ready()
+
+	if Net.args.has("forge-score"):
+		# Debug aid for reproducing KI-3 (see docs/TECHNICAL_REQUIREMENTS.md).
+		get_tree().create_timer(3.0).timeout.connect(func():
+			score = int(Net.args["forge-score"])
+			score_changed.emit(score)
+			Net.submit_score(score, kills)
+		)
+
+
+# --- Players -----------------------------------------------------------------
+
+func _spawn_player(peer_id: int) -> void:
+	if players.has(peer_id):
 		return
-	
-	current_wave += 1
-	state = GameState.PLAYING
-	
-	var level = current_wave - 1
-	
-	var count = WAVE_COUNTS[level]
-	var health = 30 + level * 5
-	var speed = 100.0 + level * 15.0
-	var interval = 1.5 - level * 0.2
-	
-	wave_changed.emit(
-		current_wave,
-		WAVE_COUNTS.size()
-	)
-	
-	status_changed.emit("")
-	
-	spawner.start_wave(
-		count,
-		health,
-		speed,
-		interval
-	)
-	
-	print("Starting wave: ", current_wave)
-	
-func _on_enemy_killed() -> void:
-	if state != GameState.PLAYING:
+	var player = PLAYER_SCENE.instantiate()
+	player.name = "Player_%d" % peer_id
+	player.peer_id = peer_id
+	player.display_name = Net.display_name_of(peer_id)
+	player.position = Arena.PLAYER_SPAWNS[players.size() % Arena.PLAYER_SPAWNS.size()]
+	players_root.add_child(player)
+	players[peer_id] = player
+
+	if peer_id == Net.my_id():
+		local_player = player
+		player.fired.connect(_on_local_fired)
+		local_player_spawned.emit(player)
+
+
+func _on_player_joined(peer_id: int) -> void:
+	_spawn_player(peer_id)
+
+
+func _on_player_left(peer_id: int) -> void:
+	if players.has(peer_id):
+		players[peer_id].queue_free()
+		players.erase(peer_id)
+	if Net.is_server():
+		_server_check_all_dead()
+
+
+func _on_player_state(peer_id: int, position: Vector2, aim: float) -> void:
+	if players.has(peer_id):
+		players[peer_id].set_remote_state(position, aim)
+
+
+func _on_player_health_changed(peer_id: int, health: int) -> void:
+	if players.has(peer_id):
+		players[peer_id].apply_health(health)
+
+
+# --- Shooting ----------------------------------------------------------------
+
+func _on_local_fired(position: Vector2, rotation: float) -> void:
+	_spawn_bullet(Net.my_id(), position, rotation)
+	Net.send_fire(position, rotation)
+
+
+func _on_player_fired(peer_id: int, position: Vector2, rotation: float) -> void:
+	_spawn_bullet(peer_id, position, rotation)
+	if players.has(peer_id):
+		players[peer_id].play_fire_effects()
+
+
+func _spawn_bullet(shooter_peer: int, position: Vector2, rotation: float) -> void:
+	var bullet = BULLET_SCENE.instantiate()
+	bullet.shooter_peer = shooter_peer
+	# Only the server's copy of a bullet deals damage.
+	bullet.deals_damage = Net.is_server()
+	bullets_root.add_child(bullet)
+	bullet.global_position = position
+	bullet.global_rotation = rotation
+
+
+# --- Waves (server) ----------------------------------------------------------
+
+func _server_begin() -> void:
+	if _server_started or finished:
 		return
-	
+	_server_started = true
+	_server_next_wave()
+
+
+func _server_next_wave() -> void:
+	var params := Net.session.begin_next_wave()
+	if params.is_empty():
+		return
+	print("[game] starting wave ", Net.session.current_wave)
+	Net.broadcast_wave_started(Net.session.current_wave, WaveConfig.wave_total())
+	Net.broadcast_status("")
+	spawner.start_wave(params["count"], params["health"], params["speed"], params["interval"])
+
+
+func _server_on_wave_cleared() -> void:
+	if Net.session.phase != MatchSession.Phase.PLAYING:
+		return
+	var wave := Net.session.current_wave
+	var was_final := Net.session.wave_cleared()
+	Net.broadcast_wave_cleared(wave)
+
+	if was_final:
+		Net.broadcast_status("All waves completed!")
+		# Let the final score reports arrive before closing the match.
+		await get_tree().create_timer(0.5).timeout
+		_server_end_match(true)
+		return
+
+	for remaining in range(WaveConfig.INTERMISSION_SECONDS, 0, -1):
+		Net.broadcast_status("Wave %d complete! Next wave in %d" % [wave, remaining])
+		await get_tree().create_timer(1.0).timeout
+		if Net.session == null or Net.session.phase != MatchSession.Phase.INTERMISSION:
+			return
+	_server_next_wave()
+
+
+## Server: called by an enemy when it hits a player.
+func server_damage_player(peer_id: int, amount: int) -> void:
+	if finished or not players.has(peer_id):
+		return
+	var player = players[peer_id]
+	if not player.can_take_damage():
+		return
+	var health := Net.session.damage_player(peer_id, amount)
+	Net.broadcast_player_health(peer_id, health)
+	_server_check_all_dead()
+
+
+func _server_check_all_dead() -> void:
+	if finished or Net.session == null or not _server_started:
+		return
+	if Net.session.is_everyone_dead():
+		_server_end_match(false)
+
+
+func _server_end_match(victory: bool) -> void:
+	if Net.session == null or finished:
+		return
+	Net.session.end_match(victory)
+	spawner.stop_spawning()
+	print("[game] match ended, victory=", victory, " scores=", Net.session.scores.to_dict())
+	Net.broadcast_status("")
+	Net.broadcast_match_ended(victory)
+
+
+# --- Events on every peer ----------------------------------------------------
+
+func _on_wave_started(wave: int, total: int) -> void:
+	wave_changed.emit(wave, total)
+
+
+func _on_enemy_died(_enemy_id: int, killer_peer: int) -> void:
+	if killer_peer != Net.my_id() or finished:
+		return
 	kills += 1
-	score += 100
-	
+	score += ScoreRules.KILL_POINTS
 	kills_changed.emit(kills)
 	score_changed.emit(score)
+	Net.submit_score(score, kills)
 
-func _on_wave_cleared() -> void:
-	if state != GameState.PLAYING:
-		return
-	score += 500
+
+func _on_wave_cleared(_wave: int) -> void:
+	score += ScoreRules.WAVE_CLEAR_BONUS
 	score_changed.emit(score)
-	
-	if current_wave >= WAVE_COUNTS.size():
-		state = GameState.VICTORY
-		status_changed.emit("All waves completed!")
-		victory.emit()
-		return
-		
-	state = GameState.INTERMISSION
-	
-	for remaining in range(3, 0, -1):
-		status_changed.emit(
-			"Wave %d complete! Next wave in %d" %[current_wave, remaining]
-		)
-		await get_tree().create_timer(1.0, false).timeout
-		
-		if state != GameState.INTERMISSION:
-			return
-	start_next_wave()
-	
-func _on_player_died() -> void:
-	if state == GameState.GAME_OVER or state == GameState.VICTORY:
-		return
-	state = GameState.GAME_OVER
-	spawner.stop_spawning()
-	status_changed.emit("")
+	Net.submit_score(score, kills)
+
+
+func _on_match_ended(victory: bool) -> void:
+	finished = true
+	match_finished.emit(victory)
+	if Net.args.has("bot"):
+		Net.claim_reward()

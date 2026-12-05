@@ -1,0 +1,36 @@
+{
+	"_comment": "Synthetic score cases for KI-3. 'kills' and 'waves_cleared' are what really happened on the server; 'client_submissions' are the raw score messages a client then sends.",
+	"rules": { "kill_points": 100, "wave_clear_bonus": 500 },
+	"cases": [
+		{
+			"name": "honest client",
+			"kills": 4, "waves_cleared": 1,
+			"client_submissions": [],
+			"expected_score": 900, "expected_kills": 4
+		},
+		{
+			"name": "inflated score",
+			"kills": 2, "waves_cleared": 0,
+			"client_submissions": [ { "score": 999999, "kills": 2 } ],
+			"expected_score": 200, "expected_kills": 2
+		},
+		{
+			"name": "inflated kills",
+			"kills": 1, "waves_cleared": 1,
+			"client_submissions": [ { "score": 600, "kills": 500 } ],
+			"expected_score": 600, "expected_kills": 1
+		},
+		{
+			"name": "no kills at all",
+			"kills": 0, "waves_cleared": 0,
+			"client_submissions": [ { "score": 50000, "kills": 0 } ],
+			"expected_score": 0, "expected_kills": 0
+		},
+		{
+			"name": "negative score",
+			"kills": 3, "waves_cleared": 0,
+			"client_submissions": [ { "score": -1000, "kills": 3 } ],
+			"expected_score": 300, "expected_kills": 3
+		}
+	]
+}

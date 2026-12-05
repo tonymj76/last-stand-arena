@@ -1,17 +1,22 @@
 extends Control
 
-const GAME_SCENE := "res://main.tscn"
-
 @onready var content: VBoxContainer = $CenterContainer/VBoxContainer
 @onready var play_button: Button = $CenterContainer/VBoxContainer/PlayButton
+@onready var multiplayer_button: Button = $CenterContainer/VBoxContainer/MultiplayerButton
 @onready var quit_button: Button = $CenterContainer/VBoxContainer/QuitButton
 
 
 func _ready() -> void:
-	# The game pauses the tree on game over / victory; make sure the menu never inherits that.
-	get_tree().paused = false
+	# Started with --host or --join: skip the menu and go straight to the lobby.
+	if Net.try_cli_autoconnect():
+		get_tree().change_scene_to_file.call_deferred(Net.LOBBY_SCENE)
+		return
+	if Net.args.has("solo"):
+		Net.start_solo.call_deferred()
+		return
 
 	play_button.pressed.connect(_on_play_pressed)
+	multiplayer_button.pressed.connect(_on_multiplayer_pressed)
 	quit_button.pressed.connect(_on_quit_pressed)
 
 	# Browsers can't close the tab for us, so a Quit button there would do nothing.
@@ -31,7 +36,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_play_pressed() -> void:
-	get_tree().change_scene_to_file(GAME_SCENE)
+	Net.start_solo()
+
+
+func _on_multiplayer_pressed() -> void:
+	get_tree().change_scene_to_file(Net.LOBBY_SCENE)
 
 
 func _on_quit_pressed() -> void:

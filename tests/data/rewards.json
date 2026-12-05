@@ -1,0 +1,27 @@
+{
+	"_comment": "Synthetic reward claims for KI-4. 'kills' and 'waves_cleared' produce the listed 'score'. 'claim_requests' is how many claim messages reach the server. A player must be paid exactly once per match, however many requests arrive.",
+	"formula": { "score_divisor": 10, "victory_bonus": 100 },
+	"cases": [
+		{
+			"name": "single claim",
+			"match_id": "m_test_0101", "player_id": "p_test_001",
+			"kills": 3, "waves_cleared": 2, "score": 1300, "victory": true,
+			"claim_requests": 1,
+			"expected_grants": 1, "expected_balance": 230
+		},
+		{
+			"name": "double click",
+			"match_id": "m_test_0102", "player_id": "p_test_002",
+			"kills": 3, "waves_cleared": 2, "score": 1300, "victory": true,
+			"claim_requests": 2,
+			"expected_grants": 1, "expected_balance": 230
+		},
+		{
+			"name": "retry storm",
+			"match_id": "m_test_0103", "player_id": "p_test_003",
+			"kills": 20, "waves_cleared": 0, "score": 2000, "victory": false,
+			"claim_requests": 100,
+			"expected_grants": 1, "expected_balance": 200
+		}
+	]
+}
