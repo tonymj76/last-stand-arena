@@ -1,0 +1,643 @@
+diff --git a/core/match_session.gd b/core/match_session.gd
+index 5008927..178ef56 100644
+--- a/core/match_session.gd
++++ b/core/match_session.gd
+@@ -7,6 +7,8 @@ extends RefCounted
+ enum Phase { LOBBY, STARTING, PLAYING, INTERMISSION, GAME_OVER, VICTORY }
+ 
+ const PLAYER_MAX_HEALTH := 100
++## How long a dropped player's slot is kept, in seconds.
++const RECONNECT_GRACE_SECONDS := 30.0
+ 
+ var room_code: String = ""
+ var match_id: String = ""
+@@ -15,7 +17,11 @@ var current_wave: int = 0
+ 
+ var members: Dictionary = {}        # peer_id -> { "player_id": String, "name": String }
+ var player_health: Dictionary = {}  # peer_id -> int
+-var enemies: Dictionary = {}        # enemy_id -> int (health)
++var enemies: Dictionary = {}        # enemy_id -> { "health": int, "max_health": int }
++
++## Players who dropped out of a running match and may still come back.
++## player_id -> { "name", "score", "kills", "health", "left_at" }
++var disconnected: Dictionary = {}
+ 
+ var scores := ScoreBoard.new()
+ var rewards: RewardService
+@@ -31,24 +37,67 @@ func _init(reward_service: RewardService = null) -> void:
+ func add_member(peer_id: int, player_id: String, display_name: String) -> String:
+ 	if members.has(peer_id):
+ 		return "Already in room"
+-	if members.size() >= Arena.MAX_PLAYERS:
++
++	# The same player on a second connection means the first one is stale
++	# (for example the client crashed and the server has not noticed yet).
++	# Retire the old connection so the player resumes on the new one.
++	var stale_peer := peer_of_player(player_id)
++	if stale_peer != 0:
++		remove_member(stale_peer)
++
++	expire_disconnected()
++	var returning: bool = disconnected.has(player_id)
++	# A held slot still counts towards the room size, except the one being resumed.
++	var held_slots := disconnected.size() - (1 if returning else 0)
++	if members.size() + held_slots >= Arena.MAX_PLAYERS:
+ 		return "Room is full"
+ 
+ 	members[peer_id] = {"player_id": player_id, "name": display_name}
+-	scores.add_player(peer_id)
+-	player_health[peer_id] = PLAYER_MAX_HEALTH
++
++	if returning:
++		# Same player on a new connection: give them back what they had.
++		var saved: Dictionary = disconnected[player_id]
++		disconnected.erase(player_id)
++		scores.restore(peer_id, saved)
++		player_health[peer_id] = int(saved["health"])
++	else:
++		scores.add_player(peer_id)
++		player_health[peer_id] = PLAYER_MAX_HEALTH
+ 	return ""
+ 
+ 
+ ## Called when a connection drops or leaves.
+-# TODO: everything about the player is dropped here; a player who comes back
+-# is treated as a brand new member.
++## During a match the player's score, kills and health are set aside for
++## RECONNECT_GRACE_SECONDS so they can resume with a new connection.
+ func remove_member(peer_id: int) -> void:
++	if not members.has(peer_id):
++		return
++	if is_in_match():
++		var entry := scores.get_entry(peer_id)
++		disconnected[members[peer_id]["player_id"]] = {
++			"name": members[peer_id]["name"],
++			"score": int(entry.get("score", 0)),
++			"kills": int(entry.get("kills", 0)),
++			"health": int(player_health.get(peer_id, PLAYER_MAX_HEALTH)),
++			"left_at": _now(),
++		}
+ 	members.erase(peer_id)
+ 	scores.remove_player(peer_id)
+ 	player_health.erase(peer_id)
+ 
+ 
++## Releases the slots of players who have been gone longer than the grace period.
++func expire_disconnected() -> void:
++	var now := _now()
++	for player_id in disconnected.keys():
++		if now - float(disconnected[player_id]["left_at"]) > RECONNECT_GRACE_SECONDS:
++			disconnected.erase(player_id)
++
++
++func _now() -> float:
++	return Time.get_ticks_msec() / 1000.0
++
++
+ func has_member(peer_id: int) -> bool:
+ 	return members.has(peer_id)
+ 
+@@ -70,22 +119,32 @@ func peer_of_player(player_id: String) -> int:
+ 
+ 
+ func score_of_player(player_id: String) -> int:
++	if disconnected.has(player_id):
++		return int(disconnected[player_id]["score"])
+ 	return scores.get_score(peer_of_player(player_id))
+ 
+ 
+ func kills_of_player(player_id: String) -> int:
++	if disconnected.has(player_id):
++		return int(disconnected[player_id]["kills"])
+ 	return scores.get_kills(peer_of_player(player_id))
+ 
+ 
+-## Sent to a client when its join request is accepted.
+-# TODO: only room info is sent; a client joining a running match gets no
+-# wave, enemy, health or score state.
++## Everything a client needs to show the room and the match as they are now.
++## Sent when a join is accepted, and again once the joining client's game
++## scene has loaded.
+ func build_join_payload(_peer_id: int) -> Dictionary:
+ 	return {
+ 		"room_code": room_code,
+ 		"roster": roster(),
+ 		"in_match": is_in_match(),
+ 		"match_id": match_id,
++		"wave": current_wave,
++		"wave_total": WaveConfig.wave_total(),
++		"phase": phase,
++		"scores": scores.to_dict(),
++		"player_health": player_health.duplicate(),
++		"enemies": enemies.duplicate(true),
+ 	}
+ 
+ 
+@@ -104,6 +163,7 @@ func start_match(new_match_id: String) -> void:
+ 	phase = Phase.STARTING
+ 	current_wave = 0
+ 	enemies.clear()
++	disconnected.clear()
+ 	scores.reset()
+ 	for peer_id in members:
+ 		player_health[peer_id] = PLAYER_MAX_HEALTH
+@@ -120,10 +180,15 @@ func begin_next_wave() -> Dictionary:
+ 	return WaveConfig.params(current_wave)
+ 
+ 
+-## Marks the current wave as cleared. Returns true if it was the final wave.
++## Marks the current wave as cleared and pays the wave bonus to every player
++## in the match. Returns true if it was the final wave.
+ func wave_cleared() -> bool:
+ 	if phase != Phase.PLAYING:
+ 		return false
++	for peer_id in members:
++		scores.add_points(peer_id, ScoreRules.WAVE_CLEAR_BONUS)
++	for player_id in disconnected:
++		disconnected[player_id]["score"] += ScoreRules.WAVE_CLEAR_BONUS
+ 	if current_wave >= WaveConfig.wave_total():
+ 		phase = Phase.VICTORY
+ 		return true
+@@ -140,18 +205,21 @@ func end_match(victory: bool) -> void:
+ # --- Enemies -----------------------------------------------------------------
+ 
+ func register_enemy(enemy_id: int, health: int) -> void:
+-	enemies[enemy_id] = health
++	enemies[enemy_id] = {"health": health, "max_health": health}
+ 
+ 
+ ## Applies damage and returns the remaining health (-1 if the enemy is unknown).
+-func damage_enemy(enemy_id: int, amount: int) -> int:
++## If the hit kills the enemy, the kill is credited to `shooter_peer` here,
++## on the server, which is the only place scores change.
++func damage_enemy(enemy_id: int, amount: int, shooter_peer: int = 0) -> int:
+ 	if not enemies.has(enemy_id) or amount <= 0:
+ 		return -1
+-	var remaining := maxi(int(enemies[enemy_id]) - amount, 0)
++	var remaining := maxi(int(enemies[enemy_id]["health"]) - amount, 0)
+ 	if remaining == 0:
+ 		enemies.erase(enemy_id)
++		scores.add_kill(shooter_peer)
+ 	else:
+-		enemies[enemy_id] = remaining
++		enemies[enemy_id]["health"] = remaining
+ 	return remaining
+ 
+ 
+@@ -174,15 +242,6 @@ func is_everyone_dead() -> bool:
+ 	return true
+ 
+ 
+-# --- Scoring -----------------------------------------------------------------
+-
+-## Handles a score report from a client.
+-func submit_score(peer_id: int, score: int, kills: int) -> void:
+-	if not is_in_match():
+-		return
+-	scores.submit(peer_id, score, kills)
+-
+-
+ # --- Rewards -----------------------------------------------------------------
+ 
+ ## Pays the end-of-match reward to a player.
+@@ -191,6 +250,16 @@ func claim_reward(peer_id: int) -> Dictionary:
+ 	if not is_finished() or not members.has(peer_id):
+ 		return {}
+ 	var player_id := player_id_of(peer_id)
++
++	# Already paid for this match: answer with the original result.
++	var existing := rewards.find_grant(player_id, match_id)
++	if not existing.is_empty():
++		return {
++			"amount": int(existing["amount"]),
++			"balance": rewards.balance_of(player_id),
++			"already_claimed": true,
++		}
++
+ 	var amount := RewardService.compute_amount(
+ 		scores.get_score(peer_id), phase == Phase.VICTORY
+ 	)
+diff --git a/core/reward_service.gd b/core/reward_service.gd
+index f40c7d3..292bd11 100644
+--- a/core/reward_service.gd
++++ b/core/reward_service.gd
+@@ -26,8 +26,20 @@ static func compute_amount(score: int, victory: bool) -> int:
+ 	return maxi(amount, 0)
+ 
+ 
+-## Adds a grant to the ledger and returns the player's new balance.
++## The ledger entry for one player in one match, or {} if there is none.
++func find_grant(player_id: String, match_id: String) -> Dictionary:
++	for entry in ledger:
++		if entry["player_id"] == player_id and entry["match_id"] == match_id:
++			return entry
++	return {}
++
++
++## Pays a player for a match and returns their balance.
++## A player is paid once per match: repeating the call changes nothing.
+ func grant(player_id: String, match_id: String, amount: int) -> int:
++	if not find_grant(player_id, match_id).is_empty():
++		return balance_of(player_id)
++
+ 	ledger.append({
+ 		"player_id": player_id,
+ 		"match_id": match_id,
+diff --git a/core/score_board.gd b/core/score_board.gd
+index b099977..a693b3d 100644
+--- a/core/score_board.gd
++++ b/core/score_board.gd
+@@ -25,12 +25,31 @@ func reset() -> void:
+ 		_entries[peer_id] = {"score": 0, "kills": 0}
+ 
+ 
+-## Stores the totals a client reports for itself.
+-# TODO: the client keeps its own running total and we just store what it sends.
+-func submit(peer_id: int, score: int, kills: int) -> void:
++## Credits one kill to a player.
++func add_kill(peer_id: int) -> void:
+ 	if not _entries.has(peer_id):
+ 		return
+-	_entries[peer_id] = {"score": score, "kills": kills}
++	_entries[peer_id]["kills"] += 1
++	_entries[peer_id]["score"] += ScoreRules.KILL_POINTS
++
++
++## Adds points to a player without counting a kill (e.g. the wave bonus).
++func add_points(peer_id: int, points: int) -> void:
++	if _entries.has(peer_id) and points > 0:
++		_entries[peer_id]["score"] += points
++
++
++## A copy of one player's totals, or {} if they have none.
++func get_entry(peer_id: int) -> Dictionary:
++	return _entries.get(peer_id, {}).duplicate()
++
++
++## Puts saved totals back under a (possibly new) peer id.
++func restore(peer_id: int, entry: Dictionary) -> void:
++	_entries[peer_id] = {
++		"score": int(entry.get("score", 0)),
++		"kills": int(entry.get("kills", 0)),
++	}
+ 
+ 
+ func get_score(peer_id: int) -> int:
+diff --git a/enemy.gd b/enemy.gd
+index 188e037..2291e87 100644
+--- a/enemy.gd
++++ b/enemy.gd
+@@ -85,12 +85,14 @@ func take_damage(amount: int, shooter_peer: int) -> void:
+ 	if is_dead or amount <= 0 or not Net.is_server():
+ 		return
+ 
+-	var remaining := Net.session.damage_enemy(enemy_id, amount)
++	# The session credits the kill to the shooter if this hit is fatal.
++	var remaining := Net.session.damage_enemy(enemy_id, amount, shooter_peer)
+ 	if remaining < 0:
+ 		return
+ 	if remaining == 0:
+ 		is_dead = true
+ 		Net.broadcast_enemy_died(enemy_id, shooter_peer)
++		Net.broadcast_scores()
+ 	else:
+ 		Net.broadcast_enemy_health(enemy_id, remaining)
+ 
+diff --git a/enemy_spawner.gd b/enemy_spawner.gd
+index e36da89..37857bf 100644
+--- a/enemy_spawner.gd
++++ b/enemy_spawner.gd
+@@ -138,6 +138,13 @@ func _on_enemy_spawned(enemy_id: int, spawn_position: Vector2, health: int, spee
+ 	add_child(enemy)
+ 	enemies[enemy_id] = enemy
+ 
++## Recreates an enemy that was already alive when this client joined.
++func restore_enemy(enemy_id: int, at_position: Vector2, health: int, max_health: int) -> void:
++	_on_enemy_spawned(enemy_id, at_position, max_health, 0.0)
++	var enemy = enemies.get(enemy_id)
++	if enemy != null and health < max_health:
++		enemy.apply_health(health)
++
+ func _on_enemy_states(ids: PackedInt32Array, positions: PackedVector2Array) -> void:
+ 	for i in ids.size():
+ 		var enemy = enemies.get(ids[i])
+diff --git a/game_manager.gd b/game_manager.gd
+index 197ed7d..5c2e4d7 100644
+--- a/game_manager.gd
++++ b/game_manager.gd
+@@ -24,10 +24,6 @@ var players: Dictionary = {}   # peer_id -> player node
+ var local_player: Node = null
+ var finished: bool = false
+ 
+-# This client's own running totals, reported to the server as they change.
+-var score: int = 0
+-var kills: int = 0
+-
+ var _server_started: bool = false
+ 
+ 
+@@ -35,13 +31,12 @@ func _ready() -> void:
+ 	Net.player_joined.connect(_on_player_joined)
+ 	Net.player_left.connect(_on_player_left)
+ 	Net.wave_started.connect(_on_wave_started)
+-	Net.wave_cleared.connect(_on_wave_cleared)
+ 	Net.status_changed.connect(func(message): status_changed.emit(message))
+-	Net.enemy_died.connect(_on_enemy_died)
+ 	Net.player_state.connect(_on_player_state)
+ 	Net.player_fired.connect(_on_player_fired)
+ 	Net.player_health_changed.connect(_on_player_health_changed)
+-	Net.scores_changed.connect(func(scores): scoreboard_changed.emit(scores))
++	Net.scores_changed.connect(_on_scores_changed)
++	Net.snapshot_received.connect(_on_snapshot_received)
+ 	Net.match_ended.connect(_on_match_ended)
+ 	Net.reward_granted.connect(func(amount, balance): reward_received.emit(amount, balance))
+ 
+@@ -60,9 +55,7 @@ func _ready() -> void:
+ 	if Net.args.has("forge-score"):
+ 		# Debug aid for reproducing KI-3 (see docs/TECHNICAL_REQUIREMENTS.md).
+ 		get_tree().create_timer(3.0).timeout.connect(func():
+-			score = int(Net.args["forge-score"])
+-			score_changed.emit(score)
+-			Net.submit_score(score, kills)
++			Net.submit_score(int(Net.args["forge-score"]), 0)
+ 		)
+ 
+ 
+@@ -153,13 +146,12 @@ func _server_on_wave_cleared() -> void:
+ 	if Net.session.phase != MatchSession.Phase.PLAYING:
+ 		return
+ 	var wave := Net.session.current_wave
+-	var was_final := Net.session.wave_cleared()
++	var was_final := Net.session.wave_cleared()  # also pays the wave bonus
+ 	Net.broadcast_wave_cleared(wave)
++	Net.broadcast_scores()
+ 
+ 	if was_final:
+ 		Net.broadcast_status("All waves completed!")
+-		# Let the final score reports arrive before closing the match.
+-		await get_tree().create_timer(0.5).timeout
+ 		_server_end_match(true)
+ 		return
+ 
+@@ -206,20 +198,37 @@ func _on_wave_started(wave: int, total: int) -> void:
+ 	wave_changed.emit(wave, total)
+ 
+ 
+-func _on_enemy_died(_enemy_id: int, killer_peer: int) -> void:
+-	if killer_peer != Net.my_id() or finished:
+-		return
+-	kills += 1
+-	score += ScoreRules.KILL_POINTS
+-	kills_changed.emit(kills)
+-	score_changed.emit(score)
+-	Net.submit_score(score, kills)
++## Scores come from the server; this peer only displays them.
++func _on_scores_changed(scores: Dictionary) -> void:
++	scoreboard_changed.emit(scores)
++	var mine: Dictionary = scores.get(Net.my_id(), {})
++	score_changed.emit(int(mine.get("score", 0)))
++	kills_changed.emit(int(mine.get("kills", 0)))
++
++
++## Full match state, received when this client joined a match already running.
++func _on_snapshot_received(snapshot: Dictionary) -> void:
++	wave_changed.emit(int(snapshot["wave"]), int(snapshot["wave_total"]))
++
++	var positions: Dictionary = snapshot.get("enemy_positions", {})
++	for enemy_id in snapshot["enemies"]:
++		var enemy: Dictionary = snapshot["enemies"][enemy_id]
++		spawner.restore_enemy(
++			enemy_id,
++			positions.get(enemy_id, Arena.SIZE / 2.0),
++			int(enemy["health"]),
++			int(enemy["max_health"])
++		)
++
++	for peer_id in snapshot["player_health"]:
++		if players.has(peer_id):
++			players[peer_id].apply_health(int(snapshot["player_health"][peer_id]))
+ 
++	_on_scores_changed(snapshot["scores"])
+ 
+-func _on_wave_cleared(_wave: int) -> void:
+-	score += ScoreRules.WAVE_CLEAR_BONUS
+-	score_changed.emit(score)
+-	Net.submit_score(score, kills)
++	var phase := int(snapshot["phase"])
++	if phase == MatchSession.Phase.VICTORY or phase == MatchSession.Phase.GAME_OVER:
++		_on_match_ended(phase == MatchSession.Phase.VICTORY)
+ 
+ 
+ func _on_match_ended(victory: bool) -> void:
+diff --git a/hud.gd b/hud.gd
+index e982a90..56da9d4 100644
+--- a/hud.gd
++++ b/hud.gd
+@@ -106,6 +106,8 @@ func show_result(victory: bool) -> void:
+ 	restart_button.visible = Net.is_server()
+ 
+ func show_reward(amount: int, balance: int) -> void:
++	claim_button.disabled = true
++	claim_button.text = "Reward Claimed"
+ 	reward_label.text = "+%d coins   (balance: %d)" % [amount, balance]
+ 	
+ func restart_game() -> void:
+diff --git a/net/network.gd b/net/network.gd
+index 4ce22ef..499190e 100644
+--- a/net/network.gd
++++ b/net/network.gd
+@@ -22,6 +22,7 @@ signal roster_changed(roster: Dictionary)
+ signal player_joined(peer_id: int)
+ signal player_left(peer_id: int)
+ signal all_peers_ready
++signal snapshot_received(snapshot: Dictionary)
+ 
+ # Game events (emitted on every peer unless noted)
+ signal wave_started(wave: int, total: int)
+@@ -63,6 +64,16 @@ func _ready() -> void:
+ 	multiplayer.connection_failed.connect(_on_connection_failed)
+ 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+ 
++	# Server: release the slots of players who stayed away too long.
++	var expiry_timer := Timer.new()
++	expiry_timer.wait_time = 1.0
++	expiry_timer.autostart = true
++	expiry_timer.timeout.connect(func():
++		if session != null and is_server():
++			session.expire_disconnected()
++	)
++	add_child(expiry_timer)
++
+ 
+ static func _parse_cli_args() -> Dictionary:
+ 	var result := {}
+@@ -218,7 +229,14 @@ func _c_request_join(code: String, player_id: String, display_name: String) -> v
+ 	if code.strip_edges().to_upper() != room_code:
+ 		reason = "Wrong room code"
+ 	else:
++		var stale_peer := session.peer_of_player(player_id)
+ 		reason = session.add_member(peer_id, player_id, display_name.left(16))
++		if reason == "" and stale_peer > 1:
++			# The player's old connection was replaced. If that client is still
++			# alive it is told to leave; a dead one simply times out.
++			_ready_peers.erase(stale_peer)
++			if stale_peer in multiplayer.get_peers():
++				_s_join_rejected.rpc_id(stale_peer, "Signed in from another connection")
+ 
+ 	if reason != "":
+ 		_s_join_rejected.rpc_id(peer_id, reason)
+@@ -233,6 +251,9 @@ func _c_request_join(code: String, player_id: String, display_name: String) -> v
+ 	_s_join_accepted.rpc_id(peer_id, session.build_join_payload(peer_id))
+ 	_s_roster.rpc(session.roster())
+ 	_s_scores.rpc(session.scores.to_dict())
++	if session.is_in_match():
++		# A returning player may not be at full health; tell everyone.
++		_s_player_health.rpc(peer_id, session.player_health[peer_id])
+ 
+ 	var auto_start := int(args.get("auto-start", 0))
+ 	if auto_start > 0 and not session.is_in_match() and session.members.size() >= auto_start:
+@@ -310,12 +331,32 @@ func _mark_ready(peer_id: int) -> void:
+ 	if session == null:
+ 		return
+ 	_ready_peers[peer_id] = true
++
++	# The match is already running: this client joined late or reconnected.
++	# Its scene is loaded now, so send the full state; every event sent after
++	# this point will be handled by that scene as normal.
++	if peer_id != 1 and session.current_wave > 0:
++		_s_snapshot.rpc_id(peer_id, _build_snapshot(peer_id))
+ 	for member in session.members:
+ 		if not _ready_peers.has(member):
+ 			return
+ 	all_peers_ready.emit()
+ 
+ 
++## Server: the session's state plus where things are in the scene right now.
++func _build_snapshot(peer_id: int) -> Dictionary:
++	var snapshot := session.build_join_payload(peer_id)
++	var enemy_positions := {}
++	for enemy in get_tree().get_nodes_in_group("enemies"):
++		enemy_positions[enemy.enemy_id] = enemy.global_position
++	snapshot["enemy_positions"] = enemy_positions
++	return snapshot
++
++@rpc("authority", "call_remote", "reliable")
++func _s_snapshot(snapshot: Dictionary) -> void:
++	snapshot_received.emit(snapshot)
++
++
+ # =============================================================================
+ # Game messages: server -> everyone
+ # =============================================================================
+@@ -385,6 +426,11 @@ func _s_player_health(peer_id: int, health: int) -> void:
+ 	player_health_changed.emit(peer_id, health)
+ 
+ 
++## Server: sends the current scores to every peer.
++func broadcast_scores() -> void:
++	if session != null:
++		_s_scores.rpc(session.scores.to_dict())
++
+ @rpc("authority", "call_local", "reliable")
+ func _s_scores(scores: Dictionary) -> void:
+ 	scores_changed.emit(scores)
+@@ -444,23 +490,19 @@ func _s_player_fired(peer_id: int, position: Vector2, rotation: float) -> void:
+ 		player_fired.emit(peer_id, position, rotation)
+ 
+ 
+-## Reports this player's running score and kill totals to the server.
++## Scores are computed on the server (MatchSession.damage_enemy and
++## MatchSession.wave_cleared). A score sent by a client is logged and ignored.
++## The message is kept only so the --forge-score debug option can show that.
+ func submit_score(score: int, kills: int) -> void:
+-	if is_server():
+-		_handle_submit_score(1, score, kills)
+-	else:
++	if not is_server():
+ 		_c_submit_score.rpc_id(1, score, kills)
+ 
+ @rpc("any_peer", "call_remote", "reliable")
+ func _c_submit_score(score: int, kills: int) -> void:
+ 	if is_server():
+-		_handle_submit_score(multiplayer.get_remote_sender_id(), score, kills)
+-
+-func _handle_submit_score(peer_id: int, score: int, kills: int) -> void:
+-	if session == null:
+-		return
+-	session.submit_score(peer_id, score, kills)
+-	_s_scores.rpc(session.scores.to_dict())
++		print("[net] ignored client score report from peer %d (score=%d kills=%d)" % [
++			multiplayer.get_remote_sender_id(), score, kills
++		])
+ 
+ 
+ ## Asks the server for this player's end-of-match reward.
+diff --git a/tests/support/session_driver.gd b/tests/support/session_driver.gd
+index 377f353..b0f9348 100644
+--- a/tests/support/session_driver.gd
++++ b/tests/support/session_driver.gd
+@@ -9,10 +9,6 @@ extends RefCounted
+ 
+ var session: MatchSession
+ 
+-# What each connected client believes its own totals are.
+-# Mirrors the `score` and `kills` counters in game_manager.gd.
+-var client_totals: Dictionary = {}   # peer_id -> { "score": int, "kills": int }
+-
+ var _next_enemy_id: int = 1
+ 
+ 
+@@ -30,37 +26,22 @@ func apply(event: Dictionary) -> void:
+ 	var peer := int(event.get("peer", 0))
+ 	match event["type"]:
+ 		"join":
+-			var reason := session.add_member(peer, event["player_id"], event.get("name", "Tester"))
+-			if reason == "":
+-				client_totals[peer] = {"score": 0, "kills": 0}
++			session.add_member(peer, event["player_id"], event.get("name", "Tester"))
+ 		"disconnect":
+ 			session.remove_member(peer)
+-			client_totals.erase(peer)
+ 		"start":
+ 			session.start_match(event["match_id"])
+-			for member in client_totals:
+-				client_totals[member] = {"score": 0, "kills": 0}
+ 		"wave_start":
+ 			session.begin_next_wave()
+ 		"kill":
+-			# Server: the shooter's bullet kills an enemy.
++			# Server: the shooter's bullet kills an enemy; the server credits the kill.
+ 			var enemy_id := _next_enemy_id
+ 			_next_enemy_id += 1
+ 			session.register_enemy(enemy_id, 10)
+-			session.damage_enemy(enemy_id, 10)
+-			# Client: adds the points to its own total and reports it.
+-			if client_totals.has(peer):
+-				client_totals[peer]["kills"] += 1
+-				client_totals[peer]["score"] += ScoreRules.KILL_POINTS
+-				session.submit_score(peer, client_totals[peer]["score"], client_totals[peer]["kills"])
++			session.damage_enemy(enemy_id, 10, peer)
+ 		"wave_cleared":
++			# Server: pays the wave bonus itself.
+ 			session.wave_cleared()
+-			# Clients: every connected client adds the bonus and reports it.
+-			for member in client_totals:
+-				client_totals[member]["score"] += ScoreRules.WAVE_CLEAR_BONUS
+-				session.submit_score(
+-					member, client_totals[member]["score"], client_totals[member]["kills"]
+-				)
+ 		"damage_player":
+ 			session.damage_player(peer, int(event["amount"]))
+ 		"spawn_enemy":
+@@ -68,8 +49,9 @@ func apply(event: Dictionary) -> void:
+ 		"damage_enemy":
+ 			session.damage_enemy(int(event["enemy_id"]), int(event["amount"]))
+ 		"submit":
+-			# A raw score message from a client, with whatever numbers it chose.
+-			session.submit_score(peer, int(event["score"]), int(event["kills"]))
++			# A raw score message from a client. The server no longer acts on
++			# these (see Net._c_submit_score), so nothing reaches the session.
++			pass
+ 		"end":
+ 			session.end_match(bool(event["victory"]))
+ 		"claim":
