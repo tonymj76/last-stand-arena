@@ -9,10 +9,6 @@ extends RefCounted
 
 var session: MatchSession
 
-# What each connected client believes its own totals are.
-# Mirrors the `score` and `kills` counters in game_manager.gd.
-var client_totals: Dictionary = {}   # peer_id -> { "score": int, "kills": int }
-
 var _next_enemy_id: int = 1
 
 
@@ -30,37 +26,22 @@ func apply(event: Dictionary) -> void:
 	var peer := int(event.get("peer", 0))
 	match event["type"]:
 		"join":
-			var reason := session.add_member(peer, event["player_id"], event.get("name", "Tester"))
-			if reason == "":
-				client_totals[peer] = {"score": 0, "kills": 0}
+			session.add_member(peer, event["player_id"], event.get("name", "Tester"))
 		"disconnect":
 			session.remove_member(peer)
-			client_totals.erase(peer)
 		"start":
 			session.start_match(event["match_id"])
-			for member in client_totals:
-				client_totals[member] = {"score": 0, "kills": 0}
 		"wave_start":
 			session.begin_next_wave()
 		"kill":
-			# Server: the shooter's bullet kills an enemy.
+			# Server: the shooter's bullet kills an enemy; the server credits the kill.
 			var enemy_id := _next_enemy_id
 			_next_enemy_id += 1
 			session.register_enemy(enemy_id, 10)
-			session.damage_enemy(enemy_id, 10)
-			# Client: adds the points to its own total and reports it.
-			if client_totals.has(peer):
-				client_totals[peer]["kills"] += 1
-				client_totals[peer]["score"] += ScoreRules.KILL_POINTS
-				session.submit_score(peer, client_totals[peer]["score"], client_totals[peer]["kills"])
+			session.damage_enemy(enemy_id, 10, peer)
 		"wave_cleared":
+			# Server: pays the wave bonus itself.
 			session.wave_cleared()
-			# Clients: every connected client adds the bonus and reports it.
-			for member in client_totals:
-				client_totals[member]["score"] += ScoreRules.WAVE_CLEAR_BONUS
-				session.submit_score(
-					member, client_totals[member]["score"], client_totals[member]["kills"]
-				)
 		"damage_player":
 			session.damage_player(peer, int(event["amount"]))
 		"spawn_enemy":
@@ -68,8 +49,9 @@ func apply(event: Dictionary) -> void:
 		"damage_enemy":
 			session.damage_enemy(int(event["enemy_id"]), int(event["amount"]))
 		"submit":
-			# A raw score message from a client, with whatever numbers it chose.
-			session.submit_score(peer, int(event["score"]), int(event["kills"]))
+			# A raw score message from a client. The server no longer acts on
+			# these (see Net._c_submit_score), so nothing reaches the session.
+			pass
 		"end":
 			session.end_match(bool(event["victory"]))
 		"claim":

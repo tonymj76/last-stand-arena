@@ -85,12 +85,14 @@ func take_damage(amount: int, shooter_peer: int) -> void:
 	if is_dead or amount <= 0 or not Net.is_server():
 		return
 
-	var remaining := Net.session.damage_enemy(enemy_id, amount)
+	# The session credits the kill to the shooter if this hit is fatal.
+	var remaining := Net.session.damage_enemy(enemy_id, amount, shooter_peer)
 	if remaining < 0:
 		return
 	if remaining == 0:
 		is_dead = true
 		Net.broadcast_enemy_died(enemy_id, shooter_peer)
+		Net.broadcast_scores()
 	else:
 		Net.broadcast_enemy_health(enemy_id, remaining)
 

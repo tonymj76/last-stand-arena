@@ -24,10 +24,6 @@ var players: Dictionary = {}   # peer_id -> player node
 var local_player: Node = null
 var finished: bool = false
 
-# This client's own running totals, reported to the server as they change.
-var score: int = 0
-var kills: int = 0
-
 var _server_started: bool = false
 
 
@@ -35,13 +31,12 @@ func _ready() -> void:
 	Net.player_joined.connect(_on_player_joined)
 	Net.player_left.connect(_on_player_left)
 	Net.wave_started.connect(_on_wave_started)
-	Net.wave_cleared.connect(_on_wave_cleared)
 	Net.status_changed.connect(func(message): status_changed.emit(message))
-	Net.enemy_died.connect(_on_enemy_died)
 	Net.player_state.connect(_on_player_state)
 	Net.player_fired.connect(_on_player_fired)
 	Net.player_health_changed.connect(_on_player_health_changed)
-	Net.scores_changed.connect(func(scores): scoreboard_changed.emit(scores))
+	Net.scores_changed.connect(_on_scores_changed)
+	Net.snapshot_received.connect(_on_snapshot_received)
 	Net.match_ended.connect(_on_match_ended)
 	Net.reward_granted.connect(func(amount, balance): reward_received.emit(amount, balance))
 
@@ -60,9 +55,7 @@ func _ready() -> void:
 	if Net.args.has("forge-score"):
 		# Debug aid for reproducing KI-3 (see docs/TECHNICAL_REQUIREMENTS.md).
 		get_tree().create_timer(3.0).timeout.connect(func():
-			score = int(Net.args["forge-score"])
-			score_changed.emit(score)
-			Net.submit_score(score, kills)
+			Net.submit_score(int(Net.args["forge-score"]), 0)
 		)
 
 
@@ -153,13 +146,12 @@ func _server_on_wave_cleared() -> void:
 	if Net.session.phase != MatchSession.Phase.PLAYING:
 		return
 	var wave := Net.session.current_wave
-	var was_final := Net.session.wave_cleared()
+	var was_final := Net.session.wave_cleared()  # also pays the wave bonus
 	Net.broadcast_wave_cleared(wave)
+	Net.broadcast_scores()
 
 	if was_final:
 		Net.broadcast_status("All waves completed!")
-		# Let the final score reports arrive before closing the match.
-		await get_tree().create_timer(0.5).timeout
 		_server_end_match(true)
 		return
 
@@ -206,20 +198,37 @@ func _on_wave_started(wave: int, total: int) -> void:
 	wave_changed.emit(wave, total)
 
 
-func _on_enemy_died(_enemy_id: int, killer_peer: int) -> void:
-	if killer_peer != Net.my_id() or finished:
-		return
-	kills += 1
-	score += ScoreRules.KILL_POINTS
-	kills_changed.emit(kills)
-	score_changed.emit(score)
-	Net.submit_score(score, kills)
+## Scores come from the server; this peer only displays them.
+func _on_scores_changed(scores: Dictionary) -> void:
+	scoreboard_changed.emit(scores)
+	var mine: Dictionary = scores.get(Net.my_id(), {})
+	score_changed.emit(int(mine.get("score", 0)))
+	kills_changed.emit(int(mine.get("kills", 0)))
 
 
-func _on_wave_cleared(_wave: int) -> void:
-	score += ScoreRules.WAVE_CLEAR_BONUS
-	score_changed.emit(score)
-	Net.submit_score(score, kills)
+## Full match state, received when this client joined a match already running.
+func _on_snapshot_received(snapshot: Dictionary) -> void:
+	wave_changed.emit(int(snapshot["wave"]), int(snapshot["wave_total"]))
+
+	var positions: Dictionary = snapshot.get("enemy_positions", {})
+	for enemy_id in snapshot["enemies"]:
+		var enemy: Dictionary = snapshot["enemies"][enemy_id]
+		spawner.restore_enemy(
+			enemy_id,
+			positions.get(enemy_id, Arena.SIZE / 2.0),
+			int(enemy["health"]),
+			int(enemy["max_health"])
+		)
+
+	for peer_id in snapshot["player_health"]:
+		if players.has(peer_id):
+			players[peer_id].apply_health(int(snapshot["player_health"][peer_id]))
+
+	_on_scores_changed(snapshot["scores"])
+
+	var phase := int(snapshot["phase"])
+	if phase == MatchSession.Phase.VICTORY or phase == MatchSession.Phase.GAME_OVER:
+		_on_match_ended(phase == MatchSession.Phase.VICTORY)
 
 
 func _on_match_ended(victory: bool) -> void:

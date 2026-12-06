@@ -67,11 +67,16 @@ Add an alias for the engine binary (macOS):
 alias godot="/Applications/Godot.app/Contents/MacOS/Godot"
 ```
 
-After adding or renaming scripts, scenes or assets, refresh the import cache:
+Build the import cache once after cloning, and again after adding or renaming
+scripts, scenes or assets:
 
 ```bash
 godot --headless --path . --import
 ```
+
+The cache lives in `.godot/`, which is not in git. Without it Godot does not know the
+project's class names, so the game fails to start and the test runner reports
+`0 passed, 0 failed` with "not declared in the current scope" parse errors.
 
 Options go after `--`:
 

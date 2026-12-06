@@ -26,8 +26,20 @@ static func compute_amount(score: int, victory: bool) -> int:
 	return maxi(amount, 0)
 
 
-## Adds a grant to the ledger and returns the player's new balance.
+## The ledger entry for one player in one match, or {} if there is none.
+func find_grant(player_id: String, match_id: String) -> Dictionary:
+	for entry in ledger:
+		if entry["player_id"] == player_id and entry["match_id"] == match_id:
+			return entry
+	return {}
+
+
+## Pays a player for a match and returns their balance.
+## A player is paid once per match: repeating the call changes nothing.
 func grant(player_id: String, match_id: String, amount: int) -> int:
+	if not find_grant(player_id, match_id).is_empty():
+		return balance_of(player_id)
+
 	ledger.append({
 		"player_id": player_id,
 		"match_id": match_id,

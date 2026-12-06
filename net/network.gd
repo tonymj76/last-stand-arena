@@ -22,6 +22,7 @@ signal roster_changed(roster: Dictionary)
 signal player_joined(peer_id: int)
 signal player_left(peer_id: int)
 signal all_peers_ready
+signal snapshot_received(snapshot: Dictionary)
 
 # Game events (emitted on every peer unless noted)
 signal wave_started(wave: int, total: int)
@@ -62,6 +63,16 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+
+	# Server: release the slots of players who stayed away too long.
+	var expiry_timer := Timer.new()
+	expiry_timer.wait_time = 1.0
+	expiry_timer.autostart = true
+	expiry_timer.timeout.connect(func():
+		if session != null and is_server():
+			session.expire_disconnected()
+	)
+	add_child(expiry_timer)
 
 
 static func _parse_cli_args() -> Dictionary:
@@ -218,7 +229,14 @@ func _c_request_join(code: String, player_id: String, display_name: String) -> v
 	if code.strip_edges().to_upper() != room_code:
 		reason = "Wrong room code"
 	else:
+		var stale_peer := session.peer_of_player(player_id)
 		reason = session.add_member(peer_id, player_id, display_name.left(16))
+		if reason == "" and stale_peer > 1:
+			# The player's old connection was replaced. If that client is still
+			# alive it is told to leave; a dead one simply times out.
+			_ready_peers.erase(stale_peer)
+			if stale_peer in multiplayer.get_peers():
+				_s_join_rejected.rpc_id(stale_peer, "Signed in from another connection")
 
 	if reason != "":
 		_s_join_rejected.rpc_id(peer_id, reason)
@@ -233,6 +251,9 @@ func _c_request_join(code: String, player_id: String, display_name: String) -> v
 	_s_join_accepted.rpc_id(peer_id, session.build_join_payload(peer_id))
 	_s_roster.rpc(session.roster())
 	_s_scores.rpc(session.scores.to_dict())
+	if session.is_in_match():
+		# A returning player may not be at full health; tell everyone.
+		_s_player_health.rpc(peer_id, session.player_health[peer_id])
 
 	var auto_start := int(args.get("auto-start", 0))
 	if auto_start > 0 and not session.is_in_match() and session.members.size() >= auto_start:
@@ -310,10 +331,30 @@ func _mark_ready(peer_id: int) -> void:
 	if session == null:
 		return
 	_ready_peers[peer_id] = true
+
+	# The match is already running: this client joined late or reconnected.
+	# Its scene is loaded now, so send the full state; every event sent after
+	# this point will be handled by that scene as normal.
+	if peer_id != 1 and session.current_wave > 0:
+		_s_snapshot.rpc_id(peer_id, _build_snapshot(peer_id))
 	for member in session.members:
 		if not _ready_peers.has(member):
 			return
 	all_peers_ready.emit()
+
+
+## Server: the session's state plus where things are in the scene right now.
+func _build_snapshot(peer_id: int) -> Dictionary:
+	var snapshot := session.build_join_payload(peer_id)
+	var enemy_positions := {}
+	for enemy in get_tree().get_nodes_in_group("enemies"):
+		enemy_positions[enemy.enemy_id] = enemy.global_position
+	snapshot["enemy_positions"] = enemy_positions
+	return snapshot
+
+@rpc("authority", "call_remote", "reliable")
+func _s_snapshot(snapshot: Dictionary) -> void:
+	snapshot_received.emit(snapshot)
 
 
 # =============================================================================
@@ -385,6 +426,11 @@ func _s_player_health(peer_id: int, health: int) -> void:
 	player_health_changed.emit(peer_id, health)
 
 
+## Server: sends the current scores to every peer.
+func broadcast_scores() -> void:
+	if session != null:
+		_s_scores.rpc(session.scores.to_dict())
+
 @rpc("authority", "call_local", "reliable")
 func _s_scores(scores: Dictionary) -> void:
 	scores_changed.emit(scores)
@@ -444,23 +490,19 @@ func _s_player_fired(peer_id: int, position: Vector2, rotation: float) -> void:
 		player_fired.emit(peer_id, position, rotation)
 
 
-## Reports this player's running score and kill totals to the server.
+## Scores are computed on the server (MatchSession.damage_enemy and
+## MatchSession.wave_cleared). A score sent by a client is logged and ignored.
+## The message is kept only so the --forge-score debug option can show that.
 func submit_score(score: int, kills: int) -> void:
-	if is_server():
-		_handle_submit_score(1, score, kills)
-	else:
+	if not is_server():
 		_c_submit_score.rpc_id(1, score, kills)
 
 @rpc("any_peer", "call_remote", "reliable")
 func _c_submit_score(score: int, kills: int) -> void:
 	if is_server():
-		_handle_submit_score(multiplayer.get_remote_sender_id(), score, kills)
-
-func _handle_submit_score(peer_id: int, score: int, kills: int) -> void:
-	if session == null:
-		return
-	session.submit_score(peer_id, score, kills)
-	_s_scores.rpc(session.scores.to_dict())
+		print("[net] ignored client score report from peer %d (score=%d kills=%d)" % [
+			multiplayer.get_remote_sender_id(), score, kills
+		])
 
 
 ## Asks the server for this player's end-of-match reward.

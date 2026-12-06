@@ -106,6 +106,8 @@ func show_result(victory: bool) -> void:
 	restart_button.visible = Net.is_server()
 
 func show_reward(amount: int, balance: int) -> void:
+	claim_button.disabled = true
+	claim_button.text = "Reward Claimed"
 	reward_label.text = "+%d coins   (balance: %d)" % [amount, balance]
 	
 func restart_game() -> void:

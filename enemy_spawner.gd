@@ -138,6 +138,13 @@ func _on_enemy_spawned(enemy_id: int, spawn_position: Vector2, health: int, spee
 	add_child(enemy)
 	enemies[enemy_id] = enemy
 
+## Recreates an enemy that was already alive when this client joined.
+func restore_enemy(enemy_id: int, at_position: Vector2, health: int, max_health: int) -> void:
+	_on_enemy_spawned(enemy_id, at_position, max_health, 0.0)
+	var enemy = enemies.get(enemy_id)
+	if enemy != null and health < max_health:
+		enemy.apply_health(health)
+
 func _on_enemy_states(ids: PackedInt32Array, positions: PackedVector2Array) -> void:
 	for i in ids.size():
 		var enemy = enemies.get(ids[i])
